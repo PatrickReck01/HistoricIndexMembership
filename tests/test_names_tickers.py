@@ -10,6 +10,9 @@ from historic_index_membership.names import CikMatcher, name_keys
 from historic_index_membership.tickers import (
     EXCHANGE_TAG,
     HistoricalTickers,
+    choose_symbol,
+    spelled_as_today,
+    symbols_from_cover_page,
     ticker_from_index_page,
     tickers_in_press_release,
 )
@@ -152,3 +155,127 @@ def test_of_two_active_namesakes_the_one_still_called_that_wins() -> None:
         client=client,
     )
     assert matcher.match("The Travelers Cos., Inc.", date(2012, 6, 30)).cik == "86312"
+
+
+def test_a_namesake_that_took_the_name_later_does_not_win() -> None:
+    # Overstock has filed as "Bed Bath & Beyond, Inc." since 2025; in 2016 both filed 10-Qs
+    # and only the old retailer carried the name, although only Overstock still trades.
+    client = fake_client(
+        {
+            "CIK0000886158.json": {
+                "name": "20230930-DK-Butterfly-1, Inc.",
+                "formerNames": [
+                    {"name": "BED BATH & BEYOND INC", "from": "1995-03-08T00:00:00.000Z", "to": "2023-09-20T00:00:00.000Z"}
+                ],
+                **_submissions("1995-01-01", "2023-06-30"),
+            },
+            "CIK0001130713.json": {
+                "name": "NEIGHBORHOOD INTELLIGENCE, INC.",
+                "formerNames": [
+                    {"name": "BED BATH & BEYOND, INC.", "from": "2025-09-17T00:00:00.000Z", "to": "2026-08-14T00:00:00.000Z"},
+                    {"name": "OVERSTOCK.COM, INC", "from": "2006-02-07T00:00:00.000Z", "to": "2023-11-03T00:00:00.000Z"},
+                ],
+                **_submissions("2002-01-01", "2026-08-01"),
+            },
+        }
+    )
+    matcher = CikMatcher.from_names(
+        [("BED BATH & BEYOND INC", "886158"), ("BED BATH & BEYOND, INC.", "1130713")],
+        ticker_today={"1130713": "NXH"},
+        client=client,
+    )
+    assert matcher.match("Bed Bath & Beyond Inc.", date(2016, 12, 31)).cik == "886158"
+
+
+def test_two_namesakes_of_the_time_are_told_apart_by_their_legal_form() -> None:
+    # Early 2016 both Broadcom Corp and its new parent Broadcom Ltd were filing.
+    client = fake_client(
+        {
+            "CIK0001054374.json": {"name": "BROADCOM CORP", **_submissions("1998-01-01", "2016-05-15")},
+            "CIK0001649338.json": {
+                "name": "Broadcom Pte. Ltd.",
+                "formerNames": [
+                    {"name": "Broadcom Ltd", "from": "2016-01-22T00:00:00.000Z", "to": "2018-04-04T00:00:00.000Z"}
+                ],
+                **_submissions("2016-02-01", "2018-05-15"),
+            },
+        }
+    )
+    matcher = CikMatcher.from_names(
+        [("BROADCOM CORP", "1054374"), ("Broadcom Ltd", "1649338")],
+        ticker_today={},
+        client=client,
+    )
+    assert matcher.match("Broadcom Ltd.", date(2016, 3, 31)).cik == "1649338"
+    assert matcher.match("Broadcom Corp.", date(2015, 12, 31)).cik == "1054374"
+
+
+
+def _cover_page(*symbols: str) -> str:
+    """Build an EDGAR-rendered cover page (``R1.htm``) tagging some trading symbols.
+
+    Args:
+        symbols: The symbols, one "Trading Symbol" row each.
+
+    Returns:
+        The page.
+    """
+    rows = "".join(
+        '<tr class="re"><td class="pl "><a class="a" href="javascript:void(0);" '
+        "onclick=\"top.Show.showAR( this, 'defref_dei_TradingSymbol', window );\">"
+        f'Trading Symbol</a></td>\n<td class="text">{symbol}<span></span>\n</td></tr>'
+        for symbol in symbols
+    )
+    definitions = "<table><tr><td>Name:</td><td>dei_TradingSymbol</td></tr></table>"
+    return f"<table>{rows}</table>{definitions}"
+
+
+def test_cover_page_symbols_skip_notes_and_preferred_shares() -> None:
+    page = _cover_page("PEG", "PEG21", "PEG37D", "NI PR B", "brk.b", "&#160;")
+    assert symbols_from_cover_page(page) == ["PEG", "BRK.B"]
+    assert symbols_from_cover_page("<html>no XBRL cover</html>") == []
+    # More than five letters is no US symbol (Nielsen tagged "NLSNNV" for NLSN).
+    assert symbols_from_cover_page(_cover_page("NLSNNV")) == []
+
+
+def test_the_symbol_of_the_funds_share_class_is_chosen() -> None:
+    assert choose_symbol(["BFA", "BFB"], "B", "BFB", ["BF-B", "BF-A"]) == "BFB"
+    # Only another class on the cover page: the fund's class is found among today's tickers.
+    assert choose_symbol(["BRKA"], "B", "BRKA", ["BRK-B", "BRK-A"]) == "BRK-B"
+    # No class named: the company's main ticker today, then the file-name prefix.
+    assert choose_symbol(["GOOG", "GOOGL"], None, "goog", ["GOOGL", "GOOG"]) == "GOOGL"
+    assert choose_symbol(["LEN", "LEN.B"], "A", "LEN", ["LEN", "LEN-B"]) == "LEN"
+    assert choose_symbol(["DISCA", "DISCK"], None, "DISCA", []) == "DISCA"
+
+
+def test_symbols_are_written_the_way_edgar_writes_them_today() -> None:
+    assert spelled_as_today("BRKB", ["BRK-B", "BRK-A"]) == "BRK-B"
+    assert spelled_as_today("BF.B", ["BF-B"]) == "BF-B"
+    assert spelled_as_today("HRS", ["LHX"]) == "HRS"
+
+
+def test_the_cover_page_symbol_beats_a_file_name_kept_after_a_ticker_change() -> None:
+    payload = {
+        "tickers": ["LHX"],
+        "filings": {
+            "recent": {
+                "form": ["10-K"],
+                "filingDate": ["2021-03-01"],
+                "accessionNumber": ["0000202058-21-000010"],
+            },
+            "files": [],
+        },
+    }
+    index_page = (
+        '<a href="/Archives/edgar/data/202058/000020205821000010/hrs-20210101_htm.xml">'
+        "hrs-20210101_htm.xml</a></td><td>EX-101.INS</td>"
+    )
+    client = fake_client(
+        {
+            "CIK0000202058.json": payload,
+            "000020205821000010/R1.htm": _cover_page("LHX"),
+            "000020205821000010": index_page,
+        }
+    )
+    tickers = HistoricalTickers(client, {"202058": "LHX"})
+    assert tickers.lookup("202058", date(2021, 6, 30)) == ("LHX", "cover_page")

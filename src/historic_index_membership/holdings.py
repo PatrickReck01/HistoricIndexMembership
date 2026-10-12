@@ -52,9 +52,13 @@ WRAPPED_NAME_NOT = re.compile(
 # Words a wrapped name's second half may have at most ("of America Inc. Class A").
 MAX_WRAPPED_WORDS = 6
 NOT_A_HOLDING = re.compile(
-    r"(?i)^(total|net assets|other assets|liabilities|number of (stocks|holdings|securities))"
+    r"(?i)^(net assets|other assets|liabilities|number of (stocks|holdings|securities))"
     r"|\b(rights?|warrants?|escrow)\b|\(cost\s*\$"
 )
+# "Total Common Stocks" or "TOTAL SHORT-TERM INVESTMENTS" is a subtotal, but a name ending in
+# a legal form is a company: "Total System Services Inc.", "TOTAL S.A.".
+SUBTOTAL = re.compile(r"(?i)^total\b")
+LEGAL_FORM_AT_END = re.compile(r"(?i)\b(inc|corp|co|ltd|plc|s\.?a|ag|n\.?v)\.?$")
 # Rows of a fund-profile table printed under the fund's heading, which have the same
 # "name | number | number" shape as a holding: Vanguard's 2005-2008 reports list the
 # sector weights of fund and index ("Consumer Discretionary | 14 | 14"), in the GICS
@@ -234,6 +238,8 @@ def parse_holding_line(line: str) -> tuple[str, int, int] | None:
         return None
     name = DOT_LEADER.sub("", name)
     name = NAME_MARKERS_AFTER.sub("", NAME_MARKERS_BEFORE.sub("", name)).strip()
+    if SUBTOTAL.match(name) and not LEGAL_FORM_AT_END.search(name):
+        return None
     return name, int(shares.replace(",", "")), int(value.replace(",", ""))
 
 

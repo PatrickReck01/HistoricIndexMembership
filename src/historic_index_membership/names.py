@@ -16,10 +16,13 @@ Three keys are tried per name, in order:
 A listed company files a 10-K or 10-Q every quarter; its namesakes -- an old shell, a
 subsidiary, a predecessor, a filer of a single no-action letter -- do not. So a CIK is only
 taken as is when it is the key's one candidate *and* was filing around the report date.
-Several candidates are narrowed to those filing at the time, then to the one whose current
-EDGAR name still has the same key (Travelers Group, CIK 831001, is Citigroup today), then
-to those still trading. A name that stays ambiguous is left unmatched: a missing company
-costs less than a company wearing another one's name.
+Several candidates are narrowed to those filing at the time, then to the one that carried
+the name at the time according to EDGAR's name history (Overstock has filed as "Bed Bath &
+Beyond" since 2025, which says nothing about 2016), then to the one with the same legal
+form ("Broadcom Ltd" rather than "Broadcom Corp" in early 2016, when both filed), then to
+the one whose current EDGAR name still has the same key (Travelers Group, CIK 831001, is
+Citigroup today), then to those still trading. A name that stays ambiguous is left
+unmatched: a missing company costs less than a company wearing another one's name.
 """
 
 from __future__ import annotations
@@ -64,10 +67,32 @@ LEGAL_WORDS = frozenset(
     }  # NVS: non-voting shares
 )
 GENERIC_WORDS = frozenset({"GROUP", "HOLDINGS", "HOLDING", "INTERNATIONAL", "INTL", "AND"})
+# Legal-form words, each spelling mapped to one form.
+LEGAL_FORMS = {
+    "INC": "INC",
+    "INCORPORATED": "INC",
+    "CORP": "CORP",
+    "CORPORATION": "CORP",
+    "CO": "CO",
+    "COMPANY": "CO",
+    "COS": "CO",
+    "COMPANIES": "CO",
+    "LTD": "LTD",
+    "LIMITED": "LTD",
+    "PLC": "PLC",
+    "LP": "LP",
+    "LLC": "LLC",
+    "NV": "NV",
+    "SA": "SA",
+    "AG": "AG",
+}
 PERIODIC_FORMS = frozenset({"10-K", "10-K405", "10-KT", "10-Q", "10-QT", "20-F", "40-F"})
 # A CIK counts as a listed company at a date if it filed a periodic report this close to it.
 # Quarterly reports come every three months; the margin leaves room for a late filer.
 ACTIVE_MARGIN = timedelta(days=200)
+# A name counts as the one a CIK had at a date if EDGAR's record of it reaches this close to
+# the date: EDGAR dates a name change by the filings made under it, which lag a little.
+NAME_MARGIN = timedelta(days=92)
 # Fewest letters a name needs before its letters alone are trusted as a key.
 MIN_COMPACT_LETTERS = 10
 
@@ -88,15 +113,53 @@ def name_keys(name: str) -> tuple[str, str]:
         legal forms; the loose key also drops generic words, merges initials and ignores
         word order.
     """
-    text = name.upper().replace("&", " AND ").replace("\u2019", "'")  # curly apostrophe
-    text = _STATE_TAG.sub(" ", text)
-    text = _SHARE_CLASS.sub(" ", text)
-    text = re.sub(r"['.]", "", text)
-    words = [word for word in re.sub(r"[^A-Z0-9]+", " ", text).split() if word not in LEGAL_WORDS]
+    words = [word for word in _name_words(name) if word not in LEGAL_WORDS]
     strict = " ".join(words)
     merged = _INITIALS.sub(r"\1", strict).split()
     loose = " ".join(sorted(word for word in merged if word not in GENERIC_WORDS))
     return strict, loose
+
+
+def _name_words(name: str) -> list[str]:
+    """Split a company name into upper-case words, without punctuation, state tags or share classes.
+
+    Args:
+        name: A company name as a fund report or EDGAR writes it.
+
+    Returns:
+        The words, e.g. ``["BROADCOM", "LTD"]`` for ``"Broadcom Ltd."``.
+    """
+    text = name.upper().replace("&", " AND ").replace("\u2019", "'")  # curly apostrophe
+    text = _STATE_TAG.sub(" ", text)
+    text = _SHARE_CLASS.sub(" ", text)
+    text = re.sub(r"['.]", "", text)
+    return re.sub(r"[^A-Z0-9]+", " ", text).split()
+
+
+def legal_forms(name: str) -> frozenset[str]:
+    """Return the legal forms a company name states.
+
+    Args:
+        name: A company name, e.g. ``"Broadcom Ltd."``.
+
+    Returns:
+        The forms in one spelling each, e.g. ``{"LTD"}``; empty if the name states none.
+    """
+    return frozenset(LEGAL_FORMS[word] for word in _name_words(name) if word in LEGAL_FORMS)
+
+
+def _same_name(name: str, other: str) -> bool:
+    """Whether two company names have the same strict or the same loose key.
+
+    Args:
+        name: One name.
+        other: The other name.
+
+    Returns:
+        True if either key is equal and not empty.
+    """
+    keys, other_keys = name_keys(name), name_keys(other)
+    return any(key and key == other_key for key, other_key in zip(keys, other_keys, strict=True))
 
 
 def compact_key(loose: str) -> str:
@@ -110,6 +173,44 @@ def compact_key(loose: str) -> str:
     """
     letters = loose.replace(" ", "")
     return "".join(sorted(letters)) if len(letters) >= MIN_COMPACT_LETTERS else ""
+
+
+def _name_history(payload: dict[str, Any]) -> list[tuple[str, date, date]]:
+    """Read the names a company has filed under, with their periods, from its submissions.
+
+    Args:
+        payload: The company's submissions document.
+
+    Returns:
+        ``(name, first, last)`` per name. The current name runs from the end of the latest
+        former name to today; an undated end of a period is left open.
+    """
+    history = []
+    latest_end = date.min
+    for former in payload.get("formerNames", []):
+        start = _iso_date(former.get("from")) or date.min
+        end = _iso_date(former.get("to")) or date.max
+        history.append((str(former.get("name") or ""), start, end))
+        latest_end = max(latest_end, end)
+    if payload.get("name"):
+        history.append((str(payload["name"]), latest_end, date.max))
+    return history
+
+
+def _iso_date(value: object) -> date | None:
+    """Read the date part of an EDGAR timestamp such as ``"2016-01-22T00:00:00.000Z"``.
+
+    Args:
+        value: The timestamp, or None.
+
+    Returns:
+        The date, or None if there is none.
+    """
+    text = str(value or "")[:10]
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -149,6 +250,7 @@ class CikMatcher:
     client: CachedHttpClient | None = None
     _periodic: dict[str, list[date]] = field(default_factory=dict)
     _current_name: dict[str, str] = field(default_factory=dict)
+    _name_history: dict[str, list[tuple[str, date, date]]] = field(default_factory=dict)
 
     @classmethod
     def from_names(
@@ -221,6 +323,7 @@ class CikMatcher:
         try:
             payload: dict[str, Any] = self.client.fetch_json(template.format(cik=cik.zfill(10)))
             self._current_name[cik] = str(payload.get("name") or "")
+            self._name_history[cik] = _name_history(payload)
             tables = [payload.get("filings", {}).get("recent", {})]
             base = template.rsplit("/", 1)[0]
             for page in payload.get("filings", {}).get("files", []):
@@ -260,14 +363,30 @@ class CikMatcher:
         """
         return name_keys(self._current_name.get(cik, ""))[0] == strict_key
 
+    def _names_at(self, cik: str, on: date) -> list[str]:
+        """List the names EDGAR records a CIK under around a date.
+
+        Args:
+            cik: CIK without leading zeros; its submissions document has been read.
+            on: The date.
+
+        Returns:
+            The names whose recorded period reaches within ``NAME_MARGIN`` of ``on``.
+        """
+        return [
+            name
+            for name, start, end in self._name_history.get(cik, [])
+            if start <= on + NAME_MARGIN and on - NAME_MARGIN <= end  # open ends are date.min/max
+        ]
+
     def _resolve(
-        self, candidates: tuple[str, ...], strict_key: str, on: date
+        self, candidates: tuple[str, ...], name: str, on: date
     ) -> tuple[str | None, bool]:
         """Pick one CIK from the candidates of a key.
 
         Args:
             candidates: The CIKs the key points at, ascending.
-            strict_key: The fund-report name's strict key.
+            name: The fund-report name.
             on: Report date.
 
         Returns:
@@ -279,6 +398,21 @@ class CikMatcher:
             return candidates[0], bool(active)
         if len(active) == 1:
             return active[0], True
+        named_then = [
+            cik
+            for cik in active
+            if any(_same_name(name, then) for then in self._names_at(cik, on))
+        ]
+        if len(named_then) == 1:
+            return named_then[0], True
+        same_form = [
+            cik
+            for cik in named_then
+            if any(legal_forms(then) == legal_forms(name) for then in self._names_at(cik, on))
+        ]
+        if len(same_form) == 1:
+            return same_form[0], True
+        strict_key = name_keys(name)[0]
         named = [cik for cik in active if self._still_named(cik, strict_key)]
         if len(named) == 1:
             return named[0], True
@@ -308,7 +442,7 @@ class CikMatcher:
             if not ciks:
                 continue
             candidates = tuple(sorted(ciks, key=int))
-            cik, active = self._resolve(candidates, strict_key, on)
+            cik, active = self._resolve(candidates, name, on)
             if cik is not None and active:
                 return NameMatch(cik, quality, candidates)
             if fallback is None and quality != "compact":

@@ -51,6 +51,8 @@ def test_share_class_suffixes_are_not_part_of_the_name() -> None:
     assert clean_name("Under Armour, Cl. A") == "Under Armour"
     assert clean_name("Lamar Advertising Co. Class A") == "Lamar Advertising Co."
     assert clean_name("Eaton Vance Corp. NVS") == "Eaton Vance Corp."
+    assert clean_name("McCormick & Co. Inc./MD, NVS") == "McCormick & Co. Inc./MD"
+    assert clean_name("Marriott International Inc./MD, Class A") == "Marriott International Inc./MD"
     assert clean_name("Class Act Inc.") == "Class Act Inc."
 
 

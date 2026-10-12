@@ -53,16 +53,26 @@ a quarter the first one misses.
 
    A CIK is trusted when it was filing 10-Ks / 10-Qs around the report date, as a listed
    company does. A name several CIKs share goes to the one filing at the time, then to the
-   one EDGAR still calls by that name. One that stays ambiguous is kept without a CIK.
+   one that carried the name at the time according to EDGAR's record of former names (a
+   company that took the name years later does not count), then to the one with the same
+   legal form ("Ltd" or "Corp"), then to the one EDGAR still calls by that name. One that
+   stays ambiguous is kept without a CIK.
 6. **Spans.** The per-quarter sets are diffed into membership spans. Each span is
    stretched to the day before the first snapshot the company is missing from.
 7. **Tickers of the time** (`tickers.py`). Fund reports have no tickers, and EDGAR's
    `company_tickers.json` only knows tickers of companies that still trade. Sources, in
    order:
-   - the XBRL instance file name of the company's own 10-K, filed closest to its time in
-     the index (`ads-20121231.xml`);
+   - the trading symbol tagged on the cover page of the company's own 10-K, filed closest
+     to its time in the index (required since 2019, often there before). Of several share
+     classes, the one the fund names ("Class B") is taken;
+   - the XBRL instance file name of those 10-Ks (`ads-20121231.xml`). Companies are asked
+     to start it with their ticker, but keep the prefix after a ticker change (L3Harris
+     still files as `hrs`), so it only stands in when the cover page names no symbol;
    - today's ticker for the same CIK;
    - the exchange tag in its 8-K press releases ("Sybase, Inc. (NYSE: SY)").
+
+   A symbol that is one of the company's tickers today, punctuation aside, is written the
+   way EDGAR writes it today (`BRK-B`).
 
    The submissions document read here also gives each company's current EDGAR name,
    industry (SIC) and state of incorporation, which go into the output at no extra cost.

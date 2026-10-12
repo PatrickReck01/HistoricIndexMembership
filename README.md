@@ -188,7 +188,7 @@ two rows.
 | `valid_from` | First report date the company was held on |
 | `valid_to` | Day before the first report it was missing from; empty if still held at the window end |
 | `last_seen` | Last report date it was held on |
-| `ticker_source` | `xbrl` (its 10-K of the time), `today` (EDGAR's current list), `press_release` (its 8-Ks) or `none` |
+| `ticker_source` | `cover_page` (symbol on its 10-K of the time), `xbrl` (file name of that 10-K), `today` (EDGAR's current list), `press_release` (its 8-Ks) or `none` |
 | `name_match` | `exact`, `loose`, `compact`, `ambiguous` or `none`: how the name was matched to the CIK (see [METHOD.md](docs/METHOD.md)) |
 | `sec_name` | The company's current name on EDGAR |
 | `tickers_today`, `exchanges_today` | Today's tickers and exchanges, if it still trades |

@@ -155,6 +155,12 @@ def test_holding_lines_reject_totals_rights_and_debt() -> None:
         50000,
     )
     assert parse_holding_line("Total Common Stocks | 1,000 | 50,000") is None
+    # A company whose name starts with "Total" is not a subtotal.
+    assert parse_holding_line("Total System Services Inc. | 775,714 | 38,033,257") == (
+        "Total System Services Inc.",
+        775714,
+        38033257,
+    )
     assert parse_holding_line("Contingent Value Rights | 1,000 | 50") is None
     assert parse_holding_line("J. Crew Group Inc. Escrow | 1,000 | 50") is None
     assert parse_holding_line("United States Treasury Bill | 0.125% | 2/10/11 | 1,400") is None

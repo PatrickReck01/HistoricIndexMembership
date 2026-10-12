@@ -33,14 +33,14 @@ from historic_index_membership.holdings import Holding, parse_holdings
 from historic_index_membership.names import CikMatcher, name_keys
 from historic_index_membership.net import CachedHttpClient, edgar_client
 from historic_index_membership.sec import CompanyProfile
-from historic_index_membership.tickers import HistoricalTickers
+from historic_index_membership.tickers import SHARE_CLASS, HistoricalTickers
 
 log = structlog.get_logger(__name__)
 
 # N-CSR and N-30D are due 70 days after the report date, N-Q and NPORT-P 60 days.
 MAX_FILING_LAG = timedelta(days=75)
 # Share-class and listing suffixes a fund writes after a name, which are not part of it.
-_NAME_SUFFIX = re.compile(r"(?:,?\s+(?:Cl\.?|Class)\s+[A-Z]|\s+NVS|\s+NYS|\s+ADR)+$", re.I)
+_NAME_SUFFIX = re.compile(r"(?:,?\s+(?:(?:Cl\.?|Class)\s+[A-Z]|NVS|NYS|ADR))+$", re.I)
 # Key prefix for a holding whose name matched no CIK.
 UNMATCHED_PREFIX = "name:"
 
@@ -92,7 +92,7 @@ class Member:
         valid_to: Day before the first report it was missing from; None if it was still
             held on the last report of the window.
         last_seen: Last report date the company was held on.
-        ticker_source: Where the ticker came from: ``xbrl``, ``today``,
+        ticker_source: Where the ticker came from: ``cover_page``, ``xbrl``, ``today``,
             ``press_release`` or ``none``; empty without a CIK.
         name_match: How the name was matched to the CIK: ``exact``, ``loose``,
             ``ambiguous`` or ``none``.
@@ -439,12 +439,15 @@ class MembershipBuilder:
         match_by_key: dict[str, str] = {}
         cusip_by_key: dict[str, str] = {}
         isin_by_key: dict[str, str] = {}
+        classes_by_key: dict[str, set[str]] = {}
         unmatched: Counter[str] = Counter()
         for snapshot in snapshots:
             keys = set()
             for holding in snapshot.holdings:
+                # Matched on the cleaned name: a suffix after a state tag ("Inc./MD Class A")
+                # would keep the tag from being recognised.
                 name = clean_name(holding.name)
-                match = matcher.match(holding.name, snapshot.period)
+                match = matcher.match(name, snapshot.period)
                 if match.cik is None:
                     unmatched[f"{holding.name} ({match.quality})"] += 1
                     key = UNMATCHED_PREFIX + (name_keys(name)[0] or name.upper())
@@ -455,6 +458,8 @@ class MembershipBuilder:
                 match_by_key[key] = match.quality
                 cusip_by_key[key] = holding.cusip or cusip_by_key.get(key, "")
                 isin_by_key[key] = holding.isin or isin_by_key.get(key, "")
+                if class_match := SHARE_CLASS.search(holding.name):
+                    classes_by_key.setdefault(key, set()).add(class_match.group(1).upper())
             members_by_period.append((snapshot.period, keys))
 
         dates = [period for period, _ in members_by_period]
@@ -474,7 +479,10 @@ class MembershipBuilder:
         for done, (cik, seen) in enumerate(by_presence, start=1):
             if done % 100 == 0:
                 log.info("membership.tickers", index=self.index, done=done, total=len(presence))
-            ticker, how = tickers.lookup(cik, seen[len(seen) // 2])
+            # The class the fund holds, if the reports name exactly one ("Class B").
+            classes = classes_by_key.get(cik, set())
+            share_class = next(iter(classes)) if len(classes) == 1 else None
+            ticker, how = tickers.lookup(cik, seen[len(seen) // 2], share_class)
             source_by_cik[cik] = how
             if ticker is None:
                 warnings.append(f"no ticker found for {name_by_key[cik]} (CIK {cik})")
