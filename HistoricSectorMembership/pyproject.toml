@@ -1,0 +1,29 @@
+# Tool settings for the sector package. It is not installed: it imports the index package
+# from ../src, so run it from this folder with PYTHONPATH=src:../src (see README.md).
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests", "../src", "../tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src/historic_sector_membership"]
+mypy_path = ["src", "../src"]
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["selectolax.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "../src", "../tests"]
+addopts = "-q"

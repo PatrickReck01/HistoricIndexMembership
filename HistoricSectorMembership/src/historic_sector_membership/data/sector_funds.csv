@@ -1,0 +1,11 @@
+index_id,index_name,priority,fund_ticker,fund_name,series_id,registrant_cik,heading_pattern,values_in_thousands,min_holdings,max_holdings,notes
+consumer_discretionary,Consumer Discretionary,1,VCR,Vanguard Consumer Discretionary Index Fund,S000004446,52848,CONSUMER DISCRETIONARY INDEX FUND,true,200,700,
+consumer_staples,Consumer Staples,1,VDC,Vanguard Consumer Staples Index Fund,S000004447,52848,CONSUMER STAPLES INDEX FUND,true,60,200,
+energy,Energy,1,VDE,Vanguard Energy Index Fund,S000004448,52848,ENERGY INDEX FUND,true,80,250,
+financials,Financials,1,VFH,Vanguard Financials Index Fund,S000004449,52848,FINANCIALS INDEX FUND,true,250,700,Held REITs until GICS moved them to the new Real Estate sector in 2016
+health_care,Health Care,1,VHT,Vanguard Health Care Index Fund,S000004450,52848,HEALTH CARE INDEX FUND,true,200,500,
+industrials,Industrials,1,VIS,Vanguard Industrials Index Fund,S000004451,52848,INDUSTRIALS? INDEX FUND,true,250,600,
+information_technology,Information Technology,1,VGT,Vanguard Information Technology Index Fund,S000004452,52848,INFORMATION TECHNOLOGY INDEX FUND,true,250,600,
+materials,Materials,1,VAW,Vanguard Materials Index Fund,S000004441,52848,MATERIALS INDEX FUND,true,80,200,
+communication_services,Telecommunication Services / Communication Services,1,VOX,Vanguard Communication Services Index Fund,S000004443,52848,(TELE)?COMMUNICATIONS? SERVICES INDEX FUND,true,20,200,Telecommunication Services until GICS renamed and widened it in September 2018
+utilities,Utilities,1,VPU,Vanguard Utilities Index Fund,S000004445,52848,UTILITIES INDEX FUND,true,50,150,
